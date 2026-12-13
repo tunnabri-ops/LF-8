@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LF-8 — which LLM fits your hardware?</title>
+<style>
+  :root { color-scheme: dark; --bg:#0d1117; --panel:#161b22; --line:#30363d; --text:#e6edf3; --muted:#8b949e; --accent:#3fb950; --warn:#d29922; --bad:#f85149; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:15px/1.5 system-ui, sans-serif; background:var(--bg); color:var(--text); }
+  header, main { max-width: 1080px; margin: 0 auto; padding: 20px; }
+  h1 { margin: 0 0 4px; font-size: 28px; }
+  h1 span { color: var(--accent); }
+  .sub { color: var(--muted); margin: 0; }
+  .controls { display:grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap:14px; background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:16px; margin:18px 0; }
+  label { display:block; font-size:13px; color:var(--muted); margin-bottom:6px; }
+  label b { color:var(--text); float:right; }
+  input[type=range] { width:100%; }
+  select { width:100%; padding:7px; border-radius:8px; background:var(--bg); color:var(--text); border:1px solid var(--line); }
+  table { width:100%; border-collapse:collapse; background:var(--panel); border:1px solid var(--line); border-radius:12px; overflow:hidden; }
+  th, td { padding:9px 12px; text-align:left; border-bottom:1px solid var(--line); white-space:nowrap; }
+  th { color:var(--muted); font-size:12px; text-transform:uppercase; letter-spacing:.04em; }
+  tr:last-child td { border-bottom:none; }
+  .bar { height:8px; background:var(--bg); border-radius:4px; min-width:90px; overflow:hidden; }
+  .bar i { display:block; height:100%; background:var(--accent); }
+  .bar i.over { background:var(--bad); }
+  .v-gpu { color:var(--accent); } .v-partial { color:var(--warn); } .v-cpu { color:var(--warn); } .v-no { color:var(--bad); }
+  .note { color:var(--muted); font-size:13px; }
+  .scroll { overflow-x:auto; }
+</style>
+</head>
+<body>
+<header>
+  <h1><span>LF-8</span> — which LLM fits your hardware?</h1>
+  <p class="sub">Pick your machine. LF-8 sizes every model in its catalogue (weights + KV cache + overhead), chooses the best quantisation that fits, and estimates decode speed from memory bandwidth.</p>
+</header>
+<main>
+  <div class="controls">
+    <div>
+      <label for="preset">Machine preset</label>
+      <select id="preset"></select>
+    </div>
+    <div>
+      <label for="vram">VRAM <b id="vramVal"></b></label>
+      <input type="range" id="vram" min="0" max="80" step="1" value="12">
+    </div>
+    <div>
+      <label for="ram">System RAM <b id="ramVal"></b></label>
+      <input type="range" id="ram" min="8" max="192" step="4" value="32">
+    </div>
+    <div>
+      <label for="ctx">Context length <b id="ctxVal"></b></label>
+      <input type="range" id="ctx" min="10" max="17" step="1" value="13">
+    </div>
+    <div>
+      <label for="tag">Use case</label>
+      <select id="tag">
+        <option value="">Anything</option><option value="chat">Chat</option>
+        <option value="code">Code</option><option value="reasoning">Reasoning</option>
+        <option value="vision">Vision</option>
+      </select>
+    </div>
+    <div>
+      <label for="mode">Rank by</label>
+      <select id="mode">
+        <option value="balanced">Balanced</option><option value="quality">Quality first</option>
+        <option value="fast">Speed first</option>
+      </select>
+    </div>
+  </div>
+  <div class="scroll">
+    <table>
+      <thead><tr><th>#</th><th>Model</th><th>Quant</th><th>Total size</th><th>VRAM use</th><th>Verdict</th><th>~tok/s</th><th>Quality</th><th>Max ctx on GPU</th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+  </div>
+  <p class="note" id="empty" hidden>Nothing in the catalogue fits fully on this GPU at that context. Lower the context, or use the CLI with <code>--partial</code> to see offloaded options.</p>
+  <p class="note">Estimates from public model-card figures. Real speed depends on runtime, drivers and thermals; sizes vary a few percent between runtimes.</p>
+</main>
+<script src="../src/lf8.js"></script>
+<script>
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+  var preset = $('preset');
+  LF8.HARDWARE.forEach(function (h, i) {
+    var o = document.createElement('option');
+    o.value = i; o.textContent = h.name; preset.appendChild(o);
+  });
+  preset.value = '3'; // RTX 3060 12 GB
+  var bandwidth = 360;
+
+  function applyPreset() {
+    var h = LF8.HARDWARE[Number(preset.value)];
+    $('vram').value = Math.min(80, h.vramGB);
+    $('ram').value = h.ramGB;
+    bandwidth = h.bandwidthGBs || 0;
+    render();
+  }
+  function verdictText(r) {
+    if (r.verdict === 'gpu') return 'fits on GPU';
+    if (r.verdict === 'partial') return 'partial offload';
+    if (r.verdict === 'cpu') return 'CPU / RAM only';
+    return 'does not fit';
+  }
+  function render() {
+    var vram = Number($('vram').value), ram = Number($('ram').value);
+    var ctx = Math.pow(2, Number($('ctx').value));
+    $('vramVal').textContent = vram + ' GB';
+    $('ramVal').textContent = ram + ' GB';
+    $('ctxVal').textContent = ctx.toLocaleString() + ' tokens';
+    var hw = { name: 'custom', vramGB: vram, ramGB: ram, bandwidthGBs: bandwidth || 400, ramBandwidthGBs: 45 };
+    var rows = LF8.recommend(hw, { ctx: ctx, tag: $('tag').value || undefined, mode: $('mode').value, limit: 20 });
+    $('empty').hidden = rows.length > 0;
+    $('rows').innerHTML = rows.map(function (r, i) {
+      var pct = vram ? Math.min(100, r.totalGB / vram * 100) : 0;
+      return '<tr><td>' + (i + 1) + '</td><td>' + r.model + '</td><td>' + r.quant + '</td>' +
+        '<td>' + r.totalGB + ' GB</td>' +
+        '<td><div class="bar"><i class="' + (pct >= 100 ? 'over' : '') + '" style="width:' + pct + '%"></i></div></td>' +
+        '<td class="v-' + r.verdict + '">' + verdictText(r) + '</td>' +
+        '<td>' + r.tokPerSec + '</td><td>' + r.quality + '</td>' +
+        '<td>' + (r.maxCtxOnGpu ? r.maxCtxOnGpu.toLocaleString() : '—') + '</td></tr>';
+    }).join('');
+  }
+  preset.addEventListener('change', applyPreset);
+  ['vram', 'ram', 'ctx', 'tag', 'mode'].forEach(function (id) { $(id).addEventListener('input', render); });
+  applyPreset();
+})();
+</script>
+</body>
+</html>
