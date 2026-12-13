@@ -1,0 +1,8 @@
+{
+  "comment": "Example custom hardware for --vram/--ram style queries and MCP calls",
+  "name": "RTX 3060 12 GB + 32 GB RAM",
+  "vramGB": 12,
+  "ramGB": 32,
+  "bandwidthGBs": 360,
+  "ramBandwidthGBs": 45
+}
