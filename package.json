@@ -1,0 +1,11 @@
+{
+  "name": "lf-8",
+  "version": "1.0.0",
+  "description": "Which open-weight LLM actually runs on your hardware? Weights + KV cache + overhead sizing, best-quant picks, bandwidth-based speed estimates. CLI, web studio and MCP server. Zero dependencies.",
+  "main": "src/lf8.js",
+  "bin": { "lf8": "src/cli.js" },
+  "scripts": { "start": "node src/cli.js serve", "test": "node --test" },
+  "keywords": ["llm", "vram", "quantization", "gguf", "local-llm", "gpu", "mcp", "zero-dependencies"],
+  "license": "MIT",
+  "engines": { "node": ">=18" }
+}
